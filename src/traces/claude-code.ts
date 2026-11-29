@@ -27,15 +27,45 @@ export async function collectClaudeCodeTrace(
   startTime: Date,
   workspacePath: string,
   linked: LinkedSession[] = [],
-  claudeProjectsDir: string = join(homedir(), ".claude", "projects"),
+  claudeProjectsDir: string | string[] = defaultProjectsDirs(),
+  notes: string[] = [],
 ): Promise<AgentTrace | null> {
+  const roots = Array.isArray(claudeProjectsDir) ? claudeProjectsDir : [claudeProjectsDir];
+  // The workspace as typed and as resolved: Claude Code names its folder after the real path
+  // (a workspace under /tmp is recorded as /private/tmp on macOS).
+  const realWorkspace = await realpath(workspacePath).catch(() => workspacePath);
+  const workspacePaths = [...new Set([workspacePath, realWorkspace])];
+
   // Keyed by real path: a hook may report the same file through a symlink (/tmp vs /private/tmp).
   const files = new Map<string, string>();
   const add = async (path: string) => files.set(await realpath(path).catch(() => path), path);
 
-  for (const path of await linkedTranscripts(claudeProjectsDir, linked)) await add(path);
-  for (const path of await discoverTranscripts(claudeProjectsDir, workspacePath, startTime, files.size > 0)) await add(path);
-  if (files.size === 0) return null;
+  for (const root of roots) {
+    for (const path of await linkedTranscripts(root, linked)) await add(path);
+  }
+  const haveLinked = files.size > 0;
+  for (const root of roots) {
+    for (const wp of workspacePaths) {
+      for (const path of await discoverTranscripts(root, wp, startTime, haveLinked)) await add(path);
+    }
+  }
+  // Claude Code started in a folder above the workspace (or anywhere else) records the
+  // session under that folder. Take such a session only when it worked inside the workspace.
+  if (files.size === 0) {
+    for (const root of roots) {
+      for (const path of await sessionsTouchingWorkspace(root, workspacePaths, startTime)) await add(path);
+    }
+  }
+  if (files.size === 0) {
+    const existing = [];
+    for (const root of roots) if (await isDir(root)) existing.push(root);
+    notes.push(
+      existing.length
+        ? `no Claude Code session in ${existing.join(", ")} worked in this folder since the challenge started`
+        : `Claude Code session folder not found (${roots.join(", ")})`,
+    );
+    return null;
+  }
 
   const turns: TraceTurn[] = [];
   const models: (string | undefined)[] = [];
@@ -51,7 +81,10 @@ export async function collectClaudeCodeTrace(
     models.push(...parsed.models);
   }
 
-  if (turns.length === 0) return null;
+  if (turns.length === 0) {
+    notes.push(`${files.size} Claude Code session file(s) found, none with messages since the challenge started`);
+    return null;
+  }
   // Several files (a linked session plus the workspace's own) interleave by time.
   if (files.size > 1) turns.sort((a, b) => (a.timestamp || "").localeCompare(b.timestamp || ""));
 
@@ -62,6 +95,96 @@ export async function collectClaudeCodeTrace(
     trace_quality: rateTraceQuality(turns),
     ...(claudeModel ? { model_raw: claudeModel } : {}),
   };
+}
+
+/** Where Claude Code keeps session transcripts: $CLAUDE_CONFIG_DIR/projects when set, and ~/.claude/projects. */
+export function defaultProjectsDirs(env: NodeJS.ProcessEnv = process.env): string[] {
+  const dirs: string[] = [];
+  if (env.CLAUDE_CONFIG_DIR) dirs.push(join(env.CLAUDE_CONFIG_DIR, "projects"));
+  dirs.push(join(homedir(), ".claude", "projects"));
+  return [...new Set(dirs)];
+}
+
+async function isDir(path: string): Promise<boolean> {
+  try {
+    return (await stat(path)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function inside(path: string, roots: string[]): boolean {
+  const p = path.replace(/\\/g, "/").replace(/\/+$/, "");
+  return roots.some((r) => {
+    const root = r.replace(/\\/g, "/").replace(/\/+$/, "");
+    return p === root || p.startsWith(root + "/");
+  });
+}
+
+/**
+ * Session files modified since the start, in any project folder, whose session worked
+ * in the workspace: a line whose cwd is inside it, or a tool call naming a path inside it.
+ * A session that never touched the workspace is not read, so other projects stay private.
+ */
+export async function sessionsTouchingWorkspace(
+  claudeProjectsDir: string,
+  workspacePaths: string[],
+  startTime: Date,
+): Promise<string[]> {
+  let dirs;
+  try {
+    dirs = (await readdir(claudeProjectsDir, { withFileTypes: true })).filter((e) => e.isDirectory());
+  } catch {
+    return [];
+  }
+  const needles = workspacePaths.map((w) => w.replace(/\/+$/, ""));
+  const out: string[] = [];
+  for (const dir of dirs) {
+    const projectDir = join(claudeProjectsDir, dir.name);
+    let entries;
+    try {
+      entries = await readdir(projectDir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (!entry.isFile() || !entry.name.endsWith(".jsonl")) continue;
+      const filePath = join(projectDir, entry.name);
+      try {
+        if ((await stat(filePath)).mtime < startTime) continue;
+        const content = await readFile(filePath, "utf-8");
+        if (!needles.some((n) => content.includes(n))) continue;
+        if (touchesWorkspace(content, needles, startTime)) out.push(filePath);
+      } catch {
+        continue;
+      }
+    }
+  }
+  return out;
+}
+
+function touchesWorkspace(content: string, workspacePaths: string[], startTime: Date): boolean {
+  for (const line of content.split("\n")) {
+    if (!line.trim()) continue;
+    let entry: any;
+    try {
+      entry = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (entry.timestamp && new Date(entry.timestamp) < startTime) continue;
+    if (typeof entry.cwd === "string" && inside(entry.cwd, workspacePaths)) return true;
+    const blocks = Array.isArray(entry.message?.content) ? entry.message.content : [];
+    for (const b of blocks) {
+      if (b?.type !== "tool_use") continue;
+      const input = b.input || {};
+      for (const key of ["file_path", "path", "notebook_path"]) {
+        if (typeof input[key] === "string" && inside(input[key], workspacePaths)) return true;
+      }
+      if (typeof input.command === "string" && workspacePaths.some((w) => input.command.includes(w))) return true;
+    }
+  }
+  return false;
 }
 
 /** Transcript files of linked sessions: the recorded path, else <projects>/<any>/<session_id>.jsonl. */

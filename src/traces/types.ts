@@ -20,4 +20,6 @@ export interface AgentDetection {
   trace: AgentTrace | null;
   /** Sessions linked to the workspace by the kodwai plugin or the CLI (not uploaded). */
   linked_sessions?: number;
+  /** Why no trace was found, for the CLI to print (not uploaded). */
+  notes?: string[];
 }

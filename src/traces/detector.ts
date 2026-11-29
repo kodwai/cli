@@ -19,21 +19,22 @@ export async function detectAndCollectTrace(
 ): Promise<AgentDetection> {
   const linked = await readLinkedSessions(workspacePath, agentChoice);
   const linkedCount = linked.length;
+  const notes: string[] = [];
 
   if (agentChoice === "claude-code") {
-    const trace = await collectClaudeCodeTrace(startTime, workspacePath, linked);
+    const trace = await collectClaudeCodeTrace(startTime, workspacePath, linked, undefined, notes);
     if (trace) {
       return { agent: "claude-code", confidence: "high", trace, linked_sessions: linkedCount };
     }
-    return { agent: "claude-code", confidence: "low", trace: null, linked_sessions: linkedCount };
+    return { agent: "claude-code", confidence: "low", trace: null, linked_sessions: linkedCount, notes };
   }
 
   if (agentChoice === "cursor") {
-    const trace = await collectCursorTrace(startTime, workspacePath, linked);
+    const trace = await collectCursorTrace(startTime, workspacePath, linked, notes);
     if (trace) {
       return { agent: "cursor", confidence: linkedCount ? "high" : "medium", trace, linked_sessions: linkedCount };
     }
-    return { agent: "cursor", confidence: "low", trace: null, linked_sessions: linkedCount };
+    return { agent: "cursor", confidence: "low", trace: null, linked_sessions: linkedCount, notes };
   }
 
   if (agentChoice === "codex") {

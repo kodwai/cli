@@ -102,6 +102,7 @@ export async function submitChallenge(opts: SubmitOptions = {}): Promise<void> {
     display.success(`Agent: ${detection.agent}${modelSuffix} (${detection.trace.trace_quality} quality, ${detection.trace.turns.length} turns${linkedNote})`);
   } else {
     display.warning(`No ${meta.agent_choice} traces found for this folder since the challenge started.`);
+    for (const note of detection.notes ?? []) display.info(`  ${note}`);
     display.info("  Direction is read from the trace, so it will score low. Did you run the agent inside this folder?");
     display.info("  The kodwai plugin links your session automatically: github.com/kodwai/plugin");
   }
