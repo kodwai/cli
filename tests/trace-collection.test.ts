@@ -20,8 +20,9 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
+// Fed over stdin: Linux refuses a single argument over 128 KiB (E2BIG), and the fixtures exceed it.
 function sql(db: string, statements: string) {
-  execFileSync("sqlite3", [db, statements]);
+  execFileSync("sqlite3", [db], { input: statements });
 }
 const q = (v: unknown) => `'${JSON.stringify(v).replace(/'/g, "''")}'`;
 
