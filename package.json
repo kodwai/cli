@@ -37,7 +37,7 @@
   "private": false,
   "dependencies": {
     "chalk": "^5.4.0",
-    "cross-spawn": "^7.0.6",
+    "cross-spawn": "^7.1.2",
     "diff": "^7.0.0"
   },
   "devDependencies": {
