@@ -37,12 +37,10 @@
   "private": false,
   "dependencies": {
     "chalk": "^5.4.0",
-    "cross-spawn": "^7.1.2",
-    "diff": "^7.0.0"
+    "cross-spawn": "^7.1.2"
   },
   "devDependencies": {
     "@types/cross-spawn": "^6.0.6",
-    "@types/diff": "^7.0.0",
     "@types/node": "^22.0.0",
     "tsup": "^8.0.0",
     "typescript": "^5.7.0",
