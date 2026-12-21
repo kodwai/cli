@@ -47,7 +47,7 @@ export async function submitChallenge(opts: SubmitOptions = {}): Promise<void> {
 
   // 2. Sign in first, so a browser sign-in never interrupts the upload step.
   const token = await ensureAuth(baseUrl);
-  if (!(await ensureCanSubmit(baseUrl))) return;
+  if (!(await ensureCanSubmit(baseUrl, meta.challenge_slug || meta.challenge_id))) return;
 
   const time = elapsed(meta);
   if (time.late) {

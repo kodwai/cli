@@ -178,7 +178,14 @@ export async function startChallenge(
 
   // 1. Authenticate, then make sure they can still submit before they invest time.
   const token = await ensureAuth(baseUrl);
-  if (!(await ensureCanSubmit(baseUrl))) return;
+  if (!(await ensureCanSubmit(baseUrl, idOrSlug))) return;
+
+  // Which agent will they use? Asked before the start call: the clock starts
+  // server-side on start, so time spent choosing doesn't count.
+  if (!agentChoice) {
+    const idx = await choose("Which agent will you use?", AGENTS);
+    agentChoice = AGENTS[idx].choice;
+  }
 
   // 2. Start submission via API
   display.info("Loading challenge...");
@@ -207,12 +214,6 @@ export async function startChallenge(
   const { submission_id, challenge } = data;
 
   display.success(`Challenge: ${challenge.title}`);
-
-  // 3. Which agent will they use?
-  if (!agentChoice) {
-    const idx = await choose("Which agent will you use?", AGENTS);
-    agentChoice = AGENTS[idx].choice;
-  }
 
   // 4. Create workspace (never reuse a non-empty folder)
   const safeName =
