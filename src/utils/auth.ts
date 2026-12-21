@@ -52,6 +52,8 @@ export interface AuthUser {
   free_submissions_used?: number;
   free_submissions_limit?: number;
   free_submissions_remaining?: number;
+  // A free run of this week's sprint challenge is left (newer APIs only).
+  free_sprint_run_available?: boolean;
 }
 
 async function readConfig(): Promise<StoredConfig> {
@@ -145,7 +147,9 @@ async function exchangeCode(baseUrl: string, code: string): Promise<{ token: str
   });
   if (!tokenResp.ok) {
     const err = await tokenResp.json().catch(() => ({ detail: "Token exchange failed" }));
-    throw new Error(String(err.detail || "Token exchange failed"));
+    // FastAPI validation errors carry a list in `detail`; show a plain message for those.
+    const detail = typeof err?.detail === "string" && err.detail ? err.detail : "Token exchange failed";
+    throw new Error(`${detail.replace(/\.?$/, ".")} Run kodwai login again.`);
   }
   const data = await tokenResp.json();
   await writeConfig({ token: data.access_token, api_url: baseUrl });
@@ -168,11 +172,13 @@ export async function loginWithBrowser(
     let timeout: ReturnType<typeof setTimeout>;
     let rl: Interface | null = null;
     // Settle once: stop the timer, the loopback server and the paste prompt.
-    const done = (fn: () => void) => {
+    const done = (fn: () => void, endPromptLine = false) => {
       if (settled) return;
       settled = true;
       clearTimeout(timeout);
       server.close();
+      // The browser finished while the paste prompt was waiting: end its line.
+      if (rl && endPromptLine) process.stdout.write("\n");
       rl?.close();
       fn();
     };
@@ -196,7 +202,7 @@ export async function loginWithBrowser(
       const returnedState = reqUrl.searchParams.get("state");
       if (!code || returnedState !== state) {
         finish(400, resultPage("Sign-in failed", "Invalid or missing authorization. Please run kodwai login again.", false));
-        done(() => reject(new Error("Authorization failed (state mismatch or missing code).")));
+        done(() => reject(new Error("Authorization failed (state mismatch or missing code).")), true);
         return;
       }
 
@@ -207,11 +213,11 @@ export async function loginWithBrowser(
       try {
         const result = await exchangeCode(baseUrl, code);
         finish(200, resultPage("You're signed in", "Authentication complete. You can close this tab and return to your terminal.", true));
-        done(() => resolve(result));
+        done(() => resolve(result), true);
       } catch (e) {
         const msg = e instanceof Error ? e.message : "Sign-in failed";
         finish(400, resultPage("Sign-in failed", msg, false));
-        done(() => reject(e instanceof Error ? e : new Error("Sign-in failed")));
+        done(() => reject(e instanceof Error ? e : new Error("Sign-in failed")), true);
       }
     });
 
@@ -259,7 +265,7 @@ export async function loginWithBrowser(
 
     // Give the user up to 5 minutes to complete the browser flow.
     timeout = setTimeout(() => {
-      done(() => reject(new Error("Login timed out. Please run `kodwai login` again.")));
+      done(() => reject(new Error("Login timed out. Please run `kodwai login` again.")), true);
     }, 5 * 60 * 1000);
   });
 }

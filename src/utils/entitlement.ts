@@ -15,10 +15,14 @@ export async function ensureCanSubmit(baseUrl: string, challenge?: string | null
   if (!user) return true; // not signed in / couldn't check — let auth + server decide
   if (user.user_type && user.user_type !== "developer") return true;
   if (user.can_submit !== false) return true; // true or unknown → allow
-  // This week's sprint challenge is scored free, even after the free runs.
+  // This week's sprint challenge has one free run a week, even after the free runs.
   if (challenge && (await isSprintChallenge(baseUrl, challenge))) {
-    display.info("This week's sprint challenge is scored free.");
-    return true;
+    if (user.free_sprint_run_available !== false) {
+      display.info("This week's sprint challenge: 1 free run this week.");
+      return true;
+    }
+    console.log("");
+    display.warning("This week's free sprint run is used.");
   }
 
   const webUrl = resolveWebUrl(baseUrl);
