@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { display } from "../utils/display.js";
 import { ensureAuth, getCurrentUser, resolveWebUrl } from "../utils/auth.js";
-import { ensureCanSubmit } from "../utils/entitlement.js";
 import { detectAndCollectTrace } from "../traces/detector.js";
 import { linkEnvSession } from "../traces/linked-sessions.js";
 import { ApiError, apiRequest } from "../utils/api.js";
@@ -47,7 +46,8 @@ export async function submitChallenge(opts: SubmitOptions = {}): Promise<void> {
 
   // 2. Sign in first, so a browser sign-in never interrupts the upload step.
   const token = await ensureAuth(baseUrl);
-  if (!(await ensureCanSubmit(baseUrl))) return;
+  // No free-run check here: the api decides (a sprint run counts by the week it
+  // started in, which this machine can't tell) and answers 402 with the reason.
 
   const time = elapsed(meta);
   if (time.late) {

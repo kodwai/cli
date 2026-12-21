@@ -2,6 +2,7 @@ import { readFile, writeFile, mkdir, chmod } from "node:fs/promises";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { createServer } from "node:http";
+import { createInterface, type Interface } from "node:readline";
 import { randomBytes } from "node:crypto";
 import { openBrowser } from "./browser.js";
 import { ApiError, apiRequest } from "./api.js";
@@ -51,6 +52,8 @@ export interface AuthUser {
   free_submissions_used?: number;
   free_submissions_limit?: number;
   free_submissions_remaining?: number;
+  // A free run of this week's sprint challenge is left (newer APIs only).
+  free_sprint_run_available?: boolean;
 }
 
 async function readConfig(): Promise<StoredConfig> {
@@ -117,6 +120,43 @@ h1{font-size:20px;margin:0 0 12px}p{color:#6b665e;font-size:14px;line-height:1.5
 }
 
 /**
+ * Reads the one-time code from a callback URL pasted by hand (sign-in over SSH
+ * or on another machine, where the browser cannot reach this machine's
+ * loopback port). Returns null unless it has a code and the expected state.
+ */
+export function codeFromPastedUrl(pasted: string, expectedState: string): string | null {
+  const text = pasted.trim();
+  if (!text) return null;
+  let url: URL;
+  try {
+    url = new URL(text.includes("://") ? text : `http://127.0.0.1/${text.replace(/^\/+/, "")}`);
+  } catch {
+    return null;
+  }
+  const code = url.searchParams.get("code");
+  if (!code || url.searchParams.get("state") !== expectedState) return null;
+  return code;
+}
+
+async function exchangeCode(baseUrl: string, code: string): Promise<{ token: string; user: AuthUser }> {
+  const tokenResp = await fetch(`${baseUrl}/api/auth/cli/token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code }),
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!tokenResp.ok) {
+    const err = await tokenResp.json().catch(() => ({ detail: "Token exchange failed" }));
+    // FastAPI validation errors carry a list in `detail`; show a plain message for those.
+    const detail = typeof err?.detail === "string" && err.detail ? err.detail : "Token exchange failed";
+    throw new Error(`${detail.replace(/\.?$/, ".")} Run kodwai login again.`);
+  }
+  const data = await tokenResp.json();
+  await writeConfig({ token: data.access_token, api_url: baseUrl });
+  return { token: data.access_token, user: data.user as AuthUser };
+}
+
+/**
  * Industry-standard browser (OAuth loopback) login: start a local server on an
  * ephemeral port, open the browser to the web approval page, receive a one-time
  * code on the loopback redirect, then exchange it for an access token.
@@ -130,6 +170,18 @@ export async function loginWithBrowser(
   return new Promise((resolve, reject) => {
     let settled = false;
     let timeout: ReturnType<typeof setTimeout>;
+    let rl: Interface | null = null;
+    // Settle once: stop the timer, the loopback server and the paste prompt.
+    const done = (fn: () => void, endPromptLine = false) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      server.close();
+      // The browser finished while the paste prompt was waiting: end its line.
+      if (rl && endPromptLine) process.stdout.write("\n");
+      rl?.close();
+      fn();
+    };
 
     const server = createServer(async (req, res) => {
       const reqUrl = new URL(req.url || "/", "http://127.0.0.1");
@@ -150,35 +202,27 @@ export async function loginWithBrowser(
       const returnedState = reqUrl.searchParams.get("state");
       if (!code || returnedState !== state) {
         finish(400, resultPage("Sign-in failed", "Invalid or missing authorization. Please run kodwai login again.", false));
-        if (!settled) { settled = true; reject(new Error("Authorization failed (state mismatch or missing code).")); }
+        done(() => reject(new Error("Authorization failed (state mismatch or missing code).")), true);
         return;
       }
 
+      if (settled) {
+        finish(200, resultPage("You're signed in", "You can close this tab and return to your terminal.", true));
+        return;
+      }
       try {
-        const tokenResp = await fetch(`${baseUrl}/api/auth/cli/token`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ code }),
-          signal: AbortSignal.timeout(30_000),
-        });
-        if (!tokenResp.ok) {
-          const err = await tokenResp.json().catch(() => ({ detail: "Token exchange failed" }));
-          finish(400, resultPage("Sign-in failed", String(err.detail || "Token exchange failed"), false));
-          if (!settled) { settled = true; reject(new Error(err.detail || "Token exchange failed")); }
-          return;
-        }
-        const data = await tokenResp.json();
-        await writeConfig({ token: data.access_token, api_url: baseUrl });
+        const result = await exchangeCode(baseUrl, code);
         finish(200, resultPage("You're signed in", "Authentication complete. You can close this tab and return to your terminal.", true));
-        if (!settled) { settled = true; resolve({ token: data.access_token, user: data.user as AuthUser }); }
+        done(() => resolve(result), true);
       } catch (e) {
-        finish(500, resultPage("Sign-in failed", "Unexpected error during sign-in. Please try again.", false));
-        if (!settled) { settled = true; reject(e instanceof Error ? e : new Error("Sign-in failed")); }
+        const msg = e instanceof Error ? e.message : "Sign-in failed";
+        finish(400, resultPage("Sign-in failed", msg, false));
+        done(() => reject(e instanceof Error ? e : new Error("Sign-in failed")), true);
       }
     });
 
     server.on("error", (e) => {
-      if (!settled) { settled = true; reject(e); }
+      done(() => reject(e));
     });
 
     server.listen(0, "127.0.0.1", () => {
@@ -190,15 +234,38 @@ export async function loginWithBrowser(
       console.log("  If it doesn't open automatically, visit this URL:\n");
       console.log(`  ${authUrl}\n`);
       openBrowser(authUrl);
+      // Over SSH (or with the browser on another machine) the redirect to this
+      // machine's 127.0.0.1 can't load. The address it tried still carries the
+      // one-time code, so let the user paste it here.
+      if (process.stdin.isTTY) {
+        console.log("  Signing in over SSH or from another machine? After you approve, the browser");
+        console.log("  shows a page that can't load. Copy that page's address and paste it here.\n");
+        rl = createInterface({ input: process.stdin, output: process.stdout });
+        const askPaste = () => {
+          rl?.question("  Pasted address (or wait for the browser): ", async (answer) => {
+            if (settled) return;
+            const pastedCode = codeFromPastedUrl(answer, state);
+            if (!pastedCode) {
+              if (answer.trim()) console.log("  That address has no valid sign-in code. Paste the full address from the browser.");
+              askPaste();
+              return;
+            }
+            try {
+              const result = await exchangeCode(baseUrl, pastedCode);
+              done(() => resolve(result));
+            } catch (e) {
+              console.log(`  Sign-in failed: ${e instanceof Error ? e.message : String(e)}`);
+              askPaste();
+            }
+          });
+        };
+        askPaste();
+      }
     });
 
     // Give the user up to 5 minutes to complete the browser flow.
     timeout = setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        server.close();
-        reject(new Error("Login timed out. Please run `kodwai login` again."));
-      }
+      done(() => reject(new Error("Login timed out. Please run `kodwai login` again.")), true);
     }, 5 * 60 * 1000);
   });
 }
