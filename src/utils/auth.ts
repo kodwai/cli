@@ -241,6 +241,9 @@ export async function loginWithBrowser(
         console.log("  Signing in over SSH or from another machine? After you approve, the browser");
         console.log("  shows a page that can't load. Copy that page's address and paste it here.\n");
         rl = createInterface({ input: process.stdin, output: process.stdout });
+        // While the prompt is open the terminal is in raw mode: Ctrl+C arrives here
+        // as a key, not as a signal, and readline alone would only close the prompt.
+        rl.on("SIGINT", () => done(() => process.exit(130), true));
         const askPaste = () => {
           rl?.question("  Pasted address (or wait for the browser): ", async (answer) => {
             if (settled) return;
