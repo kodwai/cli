@@ -1,6 +1,7 @@
 import { readFile, readdir, stat } from "node:fs/promises";
 import { relative, join } from "node:path";
 import { createHmac } from "node:crypto";
+import { isSecretFile } from "../utils/collect.js";
 
 interface FileWatcher {
   stop(): void;
@@ -38,7 +39,8 @@ const IGNORE_FILES = new Set([
   ".DS_Store", "Thumbs.db",
 ]);
 
-function shouldIgnore(filePath: string): boolean {
+/** Paths that are never streamed: dependencies, build output, binaries, lockfiles and secret files. */
+export function shouldIgnore(filePath: string): boolean {
   const normalized = filePath.replace(/\\/g, "/");
   const parts = normalized.split("/");
   const fileName = parts[parts.length - 1];
@@ -50,6 +52,7 @@ function shouldIgnore(filePath: string): boolean {
   const ext = fileName.lastIndexOf(".") >= 0 ? fileName.slice(fileName.lastIndexOf(".")) : "";
   if (IGNORE_EXTENSIONS.has(ext)) return true;
   if (IGNORE_FILES.has(fileName)) return true;
+  if (isSecretFile(fileName)) return true;
 
   return false;
 }
