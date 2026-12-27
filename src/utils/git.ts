@@ -1,4 +1,5 @@
 import { execFileSync, execSync } from "node:child_process";
+import { skipReason } from "./collect.js";
 
 function ensureGitInPath(): void {
   // On Windows, Git may be installed but not in the current process PATH
@@ -212,6 +213,32 @@ export interface GitData {
 }
 
 const MAX_DIFF_CHARS = 500_000;
+// Windows caps a whole command line at 32,767 characters.
+const MAX_PATH_ARG_CHARS = 20_000;
+
+/**
+ * `git diff <args> <root>` limited to the files we also send as code. Secret
+ * files, lockfiles, dependencies and build output are left out here too:
+ * they would otherwise go up inside the diff.
+ */
+function diffSince(cwd: string, root: string, args: string[], env: NodeJS.ProcessEnv): string {
+  // --no-renames lists both ends of a rename, so each one is checked.
+  const changed = git(cwd, ["diff", ...args, "--name-only", "--no-renames", "-z", root], { env }).split("\0");
+  const paths = changed.filter((p) => p && skipReason(p) === null);
+
+  let diff = "";
+  while (paths.length > 0 && diff.length < MAX_DIFF_CHARS) {
+    const batch: string[] = [];
+    let chars = 0;
+    while (paths.length > 0 && (batch.length === 0 || chars + paths[0].length < MAX_PATH_ARG_CHARS)) {
+      chars += paths[0].length + 3;
+      batch.push(paths.shift()!);
+    }
+    // Literal pathspecs: a file really named "[id].ts" must not act as a pattern.
+    diff += git(cwd, ["diff", ...args, root, "--", ...batch], { env: { ...env, GIT_LITERAL_PATHSPECS: "1" } });
+  }
+  return diff.slice(0, MAX_DIFF_CHARS);
+}
 
 /**
  * Everything that changed since the starter commit (committed, staged, unstaged
@@ -222,6 +249,9 @@ export function collectGitData(cwd: string, tmpIndexPath: string): GitData {
   const data: GitData = { diff: null, log: [] };
   let root: string;
   try {
+    // Without a repo of its own the workspace may sit inside another project's
+    // repo. That project's changes and commits are not ours to read.
+    if (git(cwd, ["rev-parse", "--show-prefix"]).trim()) return data;
     root = git(cwd, ["rev-list", "--max-parents=0", "HEAD"]).trim().split("\n").pop() || "";
   } catch {
     return data; // not a repo, or no commits yet
@@ -232,10 +262,10 @@ export function collectGitData(cwd: string, tmpIndexPath: string): GitData {
     const env = { ...process.env, GIT_INDEX_FILE: tmpIndexPath };
     git(cwd, ["read-tree", "HEAD"], { env });
     git(cwd, ["add", "-A"], { env });
-    data.diff = git(cwd, ["diff", "--cached", root], { env }).slice(0, MAX_DIFF_CHARS);
+    data.diff = diffSince(cwd, root, ["--cached"], env);
   } catch {
     try {
-      data.diff = git(cwd, ["diff", root]).slice(0, MAX_DIFF_CHARS);
+      data.diff = diffSince(cwd, root, [], process.env);
     } catch {
       data.diff = null;
     }

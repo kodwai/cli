@@ -7,6 +7,7 @@ import { apiRequest, errorDetail, ApiError, resolveApiUrl } from "../src/utils/a
 import { matchChoice } from "../src/utils/prompt.js";
 import { collectWorkspaceFiles, isSecretFile, skipReason, summarizeFiles, countSourceFiles } from "../src/utils/collect.js";
 import { collectGitData, initWorkspaceRepo } from "../src/utils/git.js";
+import { shouldIgnore } from "../src/streaming/file-watcher.js";
 import { parseTestCounts } from "../src/commands/submit.js";
 import { parseAgent, safeJoin } from "../src/commands/challenge.js";
 import { elapsed, findSubmissionMeta, writeSubmissionMeta } from "../src/utils/challenge-meta.js";
@@ -184,8 +185,69 @@ describe("git", () => {
     expect(execFileSync("git", ["status", "--porcelain"], { cwd: ws, encoding: "utf-8" })).toBe(statusBefore);
   });
 
+  it("keeps secret files, lockfiles and dependencies out of the diff", async () => {
+    const ws = join(dir, "ws");
+    await mkdir(join(ws, "src"), { recursive: true });
+    await writeFile(join(ws, "PROBLEM.md"), "# p\n");
+    initWorkspaceRepo(ws);
+    await writeFile(join(ws, "credentials.json"), "PLANTED-committed\n");
+    execFileSync("git", ["add", "-A"], { cwd: ws });
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "wip"], { cwd: ws });
+    await writeFile(join(ws, ".env"), "PLANTED-env\n");
+    await writeFile(join(ws, "src/server.pem"), "PLANTED-key\n");
+    await writeFile(join(ws, "package-lock.json"), "PLANTED-lock\n");
+    await mkdir(join(ws, "vendor"));
+    await writeFile(join(ws, "vendor/lib.js"), "PLANTED-dep\n");
+    await writeFile(join(ws, ".env.example"), "KEY=\n");
+    await writeFile(join(ws, "src/[id].ts"), "export const id = 1;\n");
+    await writeFile(join(ws, "src/i.ts"), "export const i = 1;\n");
+
+    const { diff } = collectGitData(ws, join(dir, "tmp-index"));
+    expect(diff).not.toContain("PLANTED");
+    expect(diff!.match(/^diff --git .*$/gm)).toEqual([
+      "diff --git a/.env.example b/.env.example",
+      "diff --git a/src/[id].ts b/src/[id].ts",
+      "diff --git a/src/i.ts b/src/i.ts",
+    ]);
+  });
+
+  it("is the plain git diff when there is nothing to leave out, however many files", async () => {
+    const ws = join(dir, "ws");
+    await mkdir(join(ws, "src"), { recursive: true });
+    await writeFile(join(ws, "old.ts"), "export const moved = true;\n".repeat(5));
+    initWorkspaceRepo(ws);
+    execFileSync("git", ["mv", "old.ts", "renamed.ts"], { cwd: ws });
+    for (let i = 0; i < 300; i++) {
+      await writeFile(join(ws, `src/${"long-name-".repeat(10)}${i}.ts`), `export const n = ${i};\n`);
+    }
+    execFileSync("git", ["add", "-A"], { cwd: ws });
+    const plain = execFileSync("git", ["diff", "--cached", "HEAD"], { cwd: ws, encoding: "utf-8" });
+    expect(plain).toContain("rename from old.ts");
+
+    expect(collectGitData(ws, join(dir, "tmp-index")).diff).toBe(plain);
+  });
+
+  it("does not read a surrounding project's repo when the workspace has none", async () => {
+    await writeFile(join(dir, "private.ts"), "one\n");
+    initWorkspaceRepo(dir);
+    await writeFile(join(dir, "private.ts"), "two\n");
+    const ws = join(dir, "kodwai-x");
+    await mkdir(ws);
+    await writeFile(join(ws, "a.ts"), "export {};\n");
+    expect(collectGitData(ws, join(dir, "idx"))).toEqual({ diff: null, log: [] });
+  });
+
   it("returns empty data outside a repo", () => {
     expect(collectGitData(dir, join(dir, "idx"))).toEqual({ diff: null, log: [] });
+  });
+});
+
+describe("interview file watcher", () => {
+  it("never streams secret files", () => {
+    for (const p of [".env", "api/.env.local", "server.pem", "keys/id_rsa", ".npmrc", "credentials.json"]) {
+      expect(shouldIgnore(p), p).toBe(true);
+    }
+    for (const p of [".env.example", "src/env.ts", "src/credentials.ts"]) expect(shouldIgnore(p), p).toBe(false);
   });
 });
 
