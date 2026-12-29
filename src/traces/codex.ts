@@ -5,6 +5,7 @@ import type { AgentTrace, TraceTurn } from "./types.js";
 import { rateTraceQuality } from "./quality.js";
 import { pickPrimaryModel } from "./model.js";
 import { isInjectedUserText } from "./injected.js";
+import { HIDDEN, cleanToolInput } from "./private.js";
 import type { LinkedSession } from "./linked-sessions.js";
 
 export interface ParsedRollout {
@@ -47,7 +48,7 @@ export function parseCodexRollout(content: string): ParsedRollout {
   const models: string[] = [];
   let modelProvider: string | null = null;
   // call_id -> tool_call object, so a later function_call_output can fill output.
-  const toolCallsById = new Map<string, { name: string; input: string; output: string }>();
+  const toolCallsById = new Map<string, { call: { name: string; input: string; output: string }; secret: boolean }>();
 
   for (const raw of content.split("\n")) {
     const trimmed = raw.trim();
@@ -96,19 +97,16 @@ export function parseCodexRollout(content: string): ParsedRollout {
       if (role === "user" && isInjectedUserText(text)) continue;
       if (text) turns.push({ role, content: text.slice(0, 2000), timestamp: rec.timestamp });
     } else if (payload.type === "function_call") {
-      const args =
-        typeof payload.arguments === "string"
-          ? payload.arguments
-          : JSON.stringify(payload.arguments ?? "");
-      const tc = { name: payload.name || "tool", input: args.slice(0, 500), output: "" };
-      if (payload.call_id) toolCallsById.set(payload.call_id, tc);
+      const { input, secret } = cleanToolInput(payload.arguments);
+      const tc = { name: payload.name || "tool", input: input.slice(0, 500), output: "" };
+      if (payload.call_id) toolCallsById.set(payload.call_id, { call: tc, secret });
       turns.push({ role: "assistant", content: "[tool use]", timestamp: rec.timestamp, tool_calls: [tc] });
     } else if (payload.type === "function_call_output") {
-      const tc = payload.call_id ? toolCallsById.get(payload.call_id) : undefined;
-      if (tc) {
+      const known = payload.call_id ? toolCallsById.get(payload.call_id) : undefined;
+      if (known) {
         const out =
           typeof payload.output === "string" ? payload.output : JSON.stringify(payload.output ?? "");
-        tc.output = out.slice(0, 500);
+        known.call.output = known.secret ? HIDDEN : out.slice(0, 500);
       }
     }
   }

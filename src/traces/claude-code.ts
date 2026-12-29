@@ -6,6 +6,7 @@ import { rateTraceQuality } from "./quality.js";
 import { encodeProjectPath } from "./path-encode.js";
 import { pickPrimaryModel } from "./model.js";
 import { isInjectedUserText } from "./injected.js";
+import { cleanToolInput } from "./private.js";
 import type { LinkedSession } from "./linked-sessions.js";
 
 /**
@@ -353,7 +354,7 @@ function extractToolCalls(content: any): { name: string; input: string; output: 
     .filter((block: any) => block.type === "tool_use")
     .map((block: any) => ({
       name: block.name || "unknown",
-      input: (typeof block.input === "string" ? block.input : JSON.stringify(block.input || "")).slice(0, 500),
+      input: cleanToolInput(block.input).input.slice(0, 500),
       output: "", // Output comes in subsequent tool_result messages
     }));
 
