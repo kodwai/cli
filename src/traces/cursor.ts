@@ -5,6 +5,7 @@ import type { AgentTrace, TraceTurn } from "./types.js";
 import { rateTraceQuality } from "./quality.js";
 import { pickPrimaryModel } from "./model.js";
 import { isInjectedUserText } from "./injected.js";
+import { cleanToolInput } from "./private.js";
 import type { LinkedSession } from "./linked-sessions.js";
 import { sqliteFailure, sqliteJsonRows } from "./sqlite.js";
 
@@ -289,7 +290,7 @@ function extractBubbles(
           }
         }
         const toolName = bubble.tool || bubble.toolName || bubble.toolType;
-        const toolCalls = toolName ? [{ name: String(toolName), input: String(bubble.params ?? "").slice(0, 500), output: "" }] : undefined;
+        const toolCalls = toolName ? [{ name: String(toolName), input: cleanToolInput(String(bubble.params ?? "")).input.slice(0, 500), output: "" }] : undefined;
         if (content || toolCalls) {
           turns.push({ role: "assistant", content: (content || "[tool use]").slice(0, 2000), timestamp, tool_calls: toolCalls });
         }
@@ -339,7 +340,7 @@ export function parseCursorTranscript(content: string, startTime: Date): { turns
       .filter((b) => b && b.type === "tool_use")
       .map((b) => ({
         name: b.name || "tool",
-        input: (typeof b.input === "string" ? b.input : JSON.stringify(b.input ?? "")).slice(0, 500),
+        input: cleanToolInput(b.input).input.slice(0, 500),
         output: "",
       }));
 
