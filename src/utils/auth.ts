@@ -6,6 +6,7 @@ import { createInterface, type Interface } from "node:readline";
 import { randomBytes } from "node:crypto";
 import { openBrowser } from "./browser.js";
 import { ApiError, apiRequest } from "./api.js";
+import { withSelfCommand } from "./self-command.js";
 
 const CONFIG_DIR = join(homedir(), ".kodwai");
 const CONFIG_FILE = join(CONFIG_DIR, "config.json");
@@ -201,7 +202,7 @@ export async function loginWithBrowser(
       const code = reqUrl.searchParams.get("code");
       const returnedState = reqUrl.searchParams.get("state");
       if (!code || returnedState !== state) {
-        finish(400, resultPage("Sign-in failed", "Invalid or missing authorization. Please run kodwai login again.", false));
+        finish(400, resultPage("Sign-in failed", withSelfCommand("Invalid or missing authorization. Please run kodwai login again."), false));
         done(() => reject(new Error("Authorization failed (state mismatch or missing code).")), true);
         return;
       }
