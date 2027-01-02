@@ -1,4 +1,5 @@
 import chalk from "chalk";
+import { withSelfCommand } from "./self-command.js";
 
 const rust = chalk.hex("#c23616");
 const muted = chalk.hex("#9a948a");
@@ -21,19 +22,19 @@ export const display = {
   },
 
   info(msg: string) {
-    console.log(muted(msg));
+    console.log(muted(withSelfCommand(msg)));
   },
 
   success(msg: string) {
-    console.log(chalk.green("✓") + " " + msg);
+    console.log(chalk.green("✓") + " " + withSelfCommand(msg));
   },
 
   warning(msg: string) {
-    console.log(chalk.yellow("⚠") + " " + msg);
+    console.log(chalk.yellow("⚠") + " " + withSelfCommand(msg));
   },
 
   error(msg: string) {
-    console.log(chalk.red("✗") + " " + msg);
+    console.log(chalk.red("✗") + " " + withSelfCommand(msg));
   },
 
   divider() {

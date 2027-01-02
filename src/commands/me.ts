@@ -3,6 +3,7 @@ import { ApiError } from "../utils/api.js";
 import { publicCtx, authedCtx, get, send, maybe, oneOf, type CtxOptions } from "../utils/context.js";
 import { table, num, int, bar, countdown, nextUtcMidnight, day, heading, line, blank, printJson, minutes } from "../utils/format.js";
 import { display } from "../utils/display.js";
+import { withSelfCommand } from "../utils/self-command.js";
 
 interface Profile {
   name?: string | null;
@@ -237,7 +238,7 @@ export async function quests(opts: CtxOptions): Promise<void> {
     if (!qs.length) continue;
     heading(`${scope === "daily" ? "Daily" : "Weekly"} ${chalk.dim(`resets in ${countdown(scope === "daily" ? nextUtcMidnight() : nextMondayUtc())}`)}`);
     for (const q of qs) {
-      const state = q.claimed ? chalk.green("banked") : q.completed ? chalk.yellow(`claim: kodwai quests claim ${q.key}`) : `${bar(q.current / Math.max(1, q.target), 10)} ${q.current}/${q.target}`;
+      const state = q.claimed ? chalk.green("banked") : q.completed ? chalk.yellow(withSelfCommand(`claim: kodwai quests claim ${q.key}`)) : `${bar(q.current / Math.max(1, q.target), 10)} ${q.current}/${q.target}`;
       console.log(`  ${q.title.padEnd(30)} +${q.reward_xp} XP  ${state}`);
       if (q.description && !q.claimed) console.log(chalk.dim(`      ${q.description}`));
     }

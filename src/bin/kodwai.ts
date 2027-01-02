@@ -14,6 +14,7 @@ import { submissions, result, share, rate, deleteRun } from "../commands/runs.js
 import { setUsername, keyStatus, keyAdd, keyRemove, sendFeedback, listFeedback, openPage } from "../commands/account.js";
 import { offerUpdate, runUpdateCheck } from "../utils/update-notifier.js";
 import { ApiError } from "../utils/api.js";
+import { selfCommand, setSelfCommand, withSelfCommand } from "../utils/self-command.js";
 
 declare const __CLI_VERSION__: string;
 const VERSION = typeof __CLI_VERSION__ === "string" ? __CLI_VERSION__ : "dev";
@@ -73,16 +74,17 @@ function apiUrlFlag(): string | undefined {
 }
 
 const BIN_PATH = fileURLToPath(import.meta.url);
+setSelfCommand(selfCommand(BIN_PATH));
 
 const fail = async (err: unknown) => {
   // The API refuses CLIs older than its minimum: offer the update right here.
   if (err instanceof ApiError && err.status === 426) {
-    console.error(`\n⚠ ${err.message}`);
+    console.error(`\n⚠ ${withSelfCommand(err.message)}`);
     await offerUpdate(BIN_PATH, args, true).catch(() => {});
     process.exit(1);
   }
   const message = err instanceof Error ? err.message : String(err);
-  console.error(`\n❌ ${message}\n`);
+  console.error(`\n❌ ${withSelfCommand(message)}\n`);
   if (process.env.KODWAI_DEBUG && err instanceof Error && err.stack) console.error(err.stack);
   process.exit(1);
 };
